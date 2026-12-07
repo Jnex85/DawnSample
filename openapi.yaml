@@ -1,0 +1,124 @@
+openapi: 3.0.3
+info:
+  title: DawnSample Payments API
+  version: 1.0.0
+  description: Local sample API for payment fee, limit, and rounding regression tests. It does not charge or persist payments.
+servers:
+  - url: http://localhost:5000
+paths:
+  /health:
+    get:
+      operationId: healthCheck
+      summary: Check that the local API is running
+      responses:
+        '200':
+          description: API is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  service: { type: string }
+  /api/merchants/{merchantId}/payment-rules:
+    get:
+      operationId: getPaymentRules
+      summary: Get the fee and per-payment limit for a merchant
+      parameters:
+        - name: merchantId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Merchant payment rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRules'
+        '404':
+          description: Merchant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/payments:
+    post:
+      operationId: createPayment
+      summary: Calculate a payment fee and net amount
+      description: This sample endpoint calculates a breakdown only. It does not charge a payment method or persist a payment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+      responses:
+        '201':
+          description: Payment breakdown calculated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+        '400':
+          description: Invalid request or amount
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Merchant not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          description: Payment amount exceeds the merchant limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+components:
+  schemas:
+    CreatePaymentRequest:
+      type: object
+      required: [merchantId, amount]
+      additionalProperties: false
+      properties:
+        merchantId:
+          type: string
+          minLength: 1
+          example: demo-merchant
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          example: 0.50
+    PaymentResponse:
+      type: object
+      required: [paymentId, merchantId, amount, fee, netAmount, currency, status]
+      properties:
+        paymentId: { type: string, format: uuid }
+        merchantId: { type: string }
+        amount: { type: number, minimum: 0.01 }
+        fee: { type: number, minimum: 0 }
+        netAmount: { type: number, minimum: 0 }
+        currency: { type: string, enum: [EUR] }
+        status: { type: string, enum: [approved] }
+    PaymentRules:
+      type: object
+      required: [merchantId, feeRate, maxPaymentAmount, currency, roundingRule, amountNormalization]
+      properties:
+        merchantId: { type: string }
+        feeRate: { type: number, minimum: 0, maximum: 1 }
+        maxPaymentAmount: { type: number, minimum: 0.01 }
+        currency: { type: string, enum: [EUR] }
+        roundingRule: { type: string, enum: [HALF_AWAY_FROM_ZERO] }
+        amountNormalization: { type: string }
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
