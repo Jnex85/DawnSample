@@ -1,0 +1,14 @@
+opencollection: 1.0.0
+
+info:
+  name: DawnSample Payments API - 1
+
+docs:
+  content: Local sample API for payment fee, limit, and rounding regression tests. It does not charge or persist payments.
+  type: text/markdown
+bundled: false
+extensions:
+  bruno:
+    ignore:
+      - node_modules
+      - .git

@@ -1,0 +1,244 @@
+info:
+  name: Create Payment
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/payments"
+  body:
+    type: json
+    data: |-
+      {
+        "merchantId": "demo-merchant",
+        "amount": 0.5
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // Current CSV row in the Runner; undefined for a single Send.
+        function csvValue(name) {
+          const data = bru.runner && bru.runner.iterationData;
+          if (!data || typeof data.get !== "function") return undefined;
+          const value = data.get(name);
+          return value === undefined || value === null ? undefined : String(value);
+        }
+
+        // In the Runner, build the JSON body from the CSV row AS TEXT, so the amount is sent
+        // exactly as written: a JavaScript number would silently round long decimals.
+        // For a single Send (no CSV row), the body typed in the Body tab is sent unchanged.
+        if (csvValue("caseId") !== undefined) {
+          const amount = (csvValue("amount") ?? "").trim();
+          const amountType = (csvValue("amountType") ?? "").trim() || "number";
+          const parts = [`"merchantId": ${JSON.stringify(csvValue("merchantId") ?? "")}`];
+
+          if (amountType === "number") parts.push(`"amount": ${amount}`);
+          if (amountType === "string") parts.push(`"amount": ${JSON.stringify(amount)}`);
+          if (amountType === "null") parts.push(`"amount": null`);
+          // amountType "missing" leaves the amount out of the body.
+
+          const extraCurrency = (csvValue("extraCurrency") ?? "").trim();
+          if (extraCurrency) parts.push(`"currency": ${JSON.stringify(extraCurrency)}`);
+
+          req.setBody(`{ ${parts.join(", ")} }`, { raw: true });
+        }
+    - type: tests
+      code: |-
+        // Current CSV row in the Runner; undefined for a single Send.
+        function csvValue(name) {
+          const data = bru.runner && bru.runner.iterationData;
+          if (!data || typeof data.get !== "function") return undefined;
+          const value = data.get(name);
+          return value === undefined || value === null ? undefined : String(value);
+        }
+
+        // Decimal-safe conversion of a 2-decimal money value to integer cents.
+        // Never compare money with fee === amount * rate: JavaScript numbers are binary floating point.
+        function toCents(value) {
+          const text = String(value).trim();
+          const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+          if (!match) throw new Error(`Not a money value with at most 2 decimals: ${text}`);
+          const cents = BigInt(match[2]) * 100n + BigInt((match[3] || "").padEnd(2, "0"));
+          return match[1] === "-" ? -cents : cents;
+        }
+
+        const inRunner = csvValue("caseId") !== undefined;
+        const caseId = inRunner ? csvValue("caseId") : "manual";
+        const body = res.getBody();
+        const status = res.getStatus();
+
+        // Expectations come from the CSV row; a single Send only checks the contract.
+        const expectedStatus = inRunner ? Number(csvValue("expectedStatus")) : status;
+        const expectedErrorCode = inRunner ? (csvValue("expectedErrorCode") ?? "").trim() : "";
+
+        if (inRunner) {
+          test(`${caseId}: HTTP status is ${expectedStatus}`, function () {
+            expect(status).to.equal(expectedStatus);
+          });
+        }
+
+        if (expectedStatus === 201) {
+          const paymentSchema = {
+            type: "object",
+            required: ["paymentId", "merchantId", "amount", "fee", "netAmount", "currency", "status"],
+            properties: {
+              paymentId: { type: "string", format: "uuid" },
+              merchantId: { type: "string" },
+              amount: { type: "number", minimum: 0.01 },
+              fee: { type: "number", minimum: 0 },
+              netAmount: { type: "number", minimum: 0 },
+              currency: { type: "string", enum: ["EUR"] },
+              status: { type: "string", enum: ["approved"] }
+            }
+          };
+
+          test(`${caseId}: payment response matches the OpenAPI schema`, function () {
+            expect(body).to.have.jsonSchema(paymentSchema);
+          });
+          if (inRunner) {
+            test(`${caseId}: amount is ${csvValue("expectedAmountCents")} cents`, function () {
+              expect(toCents(body.amount)).to.equal(BigInt(csvValue("expectedAmountCents")));
+            });
+            test(`${caseId}: fee is ${csvValue("expectedFeeCents")} cents`, function () {
+              expect(toCents(body.fee)).to.equal(BigInt(csvValue("expectedFeeCents")));
+            });
+            test(`${caseId}: net amount is ${csvValue("expectedNetAmountCents")} cents`, function () {
+              expect(toCents(body.netAmount)).to.equal(BigInt(csvValue("expectedNetAmountCents")));
+            });
+          }
+          test(`${caseId}: amount equals fee plus net amount to the cent`, function () {
+            expect(toCents(body.amount)).to.equal(toCents(body.fee) + toCents(body.netAmount));
+          });
+        } else {
+          test(`${caseId}: error body is an ApiError (code and message)`, function () {
+            expect(body).to.have.jsonSchema({
+              type: "object",
+              required: ["code", "message"],
+              properties: { code: { type: "string" }, message: { type: "string" } }
+            });
+          });
+          if (expectedErrorCode) {
+            test(`${caseId}: error code is ${expectedErrorCode}`, function () {
+              expect(body.code).to.equal(expectedErrorCode);
+            });
+          }
+        }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+examples:
+  - name: 201 Response
+    description: Payment breakdown calculated
+    request:
+      url: "{{baseUrl}}/api/payments"
+      method: POST
+      body:
+        type: json
+        data: |-
+          {
+            "merchantId": "demo-merchant",
+            "amount": 0.5
+          }
+    response:
+      status: 201
+      statusText: Created
+      headers:
+        - name: Content-Type
+          value: application/json
+      body:
+        type: json
+        data: |-
+          {
+            "paymentId": "",
+            "merchantId": "",
+            "amount": 0,
+            "fee": 0,
+            "netAmount": 0,
+            "currency": "EUR",
+            "status": "approved"
+          }
+  - name: 400 Response
+    description: Invalid request or amount
+    request:
+      url: "{{baseUrl}}/api/payments"
+      method: POST
+      body:
+        type: json
+        data: |-
+          {
+            "merchantId": "demo-merchant",
+            "amount": 0.5
+          }
+    response:
+      status: 400
+      statusText: Bad Request
+      headers:
+        - name: Content-Type
+          value: application/json
+      body:
+        type: json
+        data: |-
+          {
+            "code": "",
+            "message": ""
+          }
+  - name: 404 Response
+    description: Merchant not found
+    request:
+      url: "{{baseUrl}}/api/payments"
+      method: POST
+      body:
+        type: json
+        data: |-
+          {
+            "merchantId": "demo-merchant",
+            "amount": 0.5
+          }
+    response:
+      status: 404
+      statusText: Not Found
+      headers:
+        - name: Content-Type
+          value: application/json
+      body:
+        type: json
+        data: |-
+          {
+            "code": "",
+            "message": ""
+          }
+  - name: 422 Response
+    description: Payment amount exceeds the merchant limit
+    request:
+      url: "{{baseUrl}}/api/payments"
+      method: POST
+      body:
+        type: json
+        data: |-
+          {
+            "merchantId": "demo-merchant",
+            "amount": 0.5
+          }
+    response:
+      status: 422
+      statusText: Unprocessable Entity
+      headers:
+        - name: Content-Type
+          value: application/json
+      body:
+        type: json
+        data: |-
+          {
+            "code": "",
+            "message": ""
+          }
+
+docs: This sample endpoint calculates a breakdown only. It does not charge a payment method or persist a payment.
