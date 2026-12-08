@@ -1,0 +1,7 @@
+long_decimal_rounds_down,demo-merchant,10.00499999999999999999999999999,number,,201,,1000,10,990
+long_decimal_at_limit,demo-merchant,1000.00499999999999999999999999,number,,201,,100000,1000,99000
+amount_sent_as_string,demo-merchant,10.00,string,,400,,,,
+unsupported_currency_field,demo-merchant,10.00,number,USD,400,,,,
+amount_missing,demo-merchant,,missing,,400,,,,
+amount_null,demo-merchant,,null,,400,,,,
+amount_out_of_decimal_range,demo-merchant,1e30,number,,422,payment_limit_exceeded,,,
